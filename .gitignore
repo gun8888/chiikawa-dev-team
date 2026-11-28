@@ -5,4 +5,5 @@ sounds/*
 .pytest_cache/
 .claude/settings.local.json
 .env
-assets/
+assets/*
+!assets/characters/
