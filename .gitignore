@@ -1,1 +1,4 @@
 __pycache__/
+sounds/*
+!sounds/lines.json
+.cache/
