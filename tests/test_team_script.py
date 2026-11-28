@@ -49,3 +49,16 @@ def test_duration():
     assert duration(long) > duration(Step("랏코", "가" * 50, "", False, False, []))
     assert duration(long, sound_secs=2.3) == 2.3  # 소리가 있으면 그 길이
     assert duration(long, sound_secs=0.4) == MIN_SECS
+
+
+def test_desktop_parse_args():
+    import pytest
+    pytest.importorskip("PySide6")
+    from desktop_team import SCALE, parse_args
+    assert parse_args([]) == (False, SCALE)
+    assert parse_args(["--all", "--scale", "0.5"]) == (True, 0.5)
+    assert parse_args(["--scale", "1", "--all"]) == (True, 1.0)
+    assert parse_args(["--scale"]) is None
+    assert parse_args(["--scale", "abc"]) is None
+    assert parse_args(["--scale", "0"]) is None
+    assert parse_args(["--bogus"]) is None

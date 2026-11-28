@@ -2,8 +2,11 @@
 
     python tools/desktop_team.py          # 대기 동작만
     python tools/desktop_team.py --all    # 대사 재생
+    python tools/desktop_team.py --all --scale 0.5
 필요: pip install PySide6
 """
+SCALE = 0.6  # 캐릭터·간격·말풍선·글자 크기 배율 (아래 크기 값은 1.0 기준)
+SIZES = {"작게": 0.4, "보통": 0.6, "크게": 1.0}  # 오른쪽 클릭 메뉴
 import ctypes
 import math
 import sys
@@ -20,7 +23,7 @@ from team_script import build, duration, read_docs
 CAST = [("치이카와", "chiikawa", "#f7d6e0"), ("하치와레", "hachiware", "#a8c8ec"),
         ("우사기", "usagi", "#f6e7a1"), ("랏코", "rakko", "#c9b8a6"), ("쿠리만쥬", "kurimanju", "#d9a066")]
 ASSETS = SOUNDS.parent / "assets" / "characters"
-SLOT, BODY, BUBBLE_W, BUBBLE_H = 130, 100, 280, 150  # 칸 너비, 캐릭터 크기, 말풍선 영역
+SLOT, BODY, BUBBLE_W, BUBBLE_H = 130, 100, 280, 150  # 칸 너비, 캐릭터 크기, 말풍선 영역 (SCALE 1.0 기준)
 
 
 def sound_secs(files):
@@ -40,17 +43,13 @@ def sound_secs(files):
 
 
 class Team(QWidget):
-    def __init__(self, steps):
+    def __init__(self, steps, scale=SCALE):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.resize(SLOT * len(CAST), BUBBLE_H + BODY + 40)
+        self.raw = {en: p for _, en, _ in CAST if not (p := QPixmap(str(ASSETS / en / "idle.png"))).isNull()}
+        self.set_scale(scale)
         area = QApplication.primaryScreen().availableGeometry()  # 작업 표시줄을 뺀 영역
-        self.move(area.center().x() - self.width() // 2, area.bottom() - self.height())
-        self.pix = {}
-        for _, en, _ in CAST:
-            p = QPixmap(str(ASSETS / en / "idle.png"))
-            if not p.isNull():
-                self.pix[en] = p.scaled(BODY, BODY, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self.move(area.center().x() - self.width() // 2, area.bottom() - self.height() + 1)
         self.steps = steps
         self.secs = [sound_secs(s.sounds) for s in steps]
         self.idx, self.gen, self.drag = -1, 0, None
@@ -59,6 +58,23 @@ class Team(QWidget):
         tick.timeout.connect(self.update)
         tick.start()
         self.restart()
+
+    # ---- 크기 ----
+    def z(self, v):
+        return max(1, round(v * self.s))
+
+    def font(self, pt, bold=False):
+        return QFont("Malgun Gothic", max(6, round(pt * self.s)), QFont.Bold if bold else QFont.Normal)
+
+    def set_scale(self, s):
+        """배율을 바꾸고, 창 아래 가운데 위치는 그대로 둔다."""
+        old = self.geometry()
+        self.s = s
+        self.resize(self.z(SLOT) * len(CAST), self.z(BUBBLE_H + BODY + 40))
+        b = self.z(BODY)
+        self.pix = {en: p.scaled(b, b, Qt.KeepAspectRatio, Qt.SmoothTransformation) for en, p in self.raw.items()}
+        if self.isVisible():
+            self.move(old.center().x() - self.width() // 2, old.y() + old.height() - self.height())
 
     # ---- 대사 진행 ----
     def restart(self):
@@ -88,11 +104,11 @@ class Team(QWidget):
         t = time.monotonic() - self.t0
         speaker = self.steps[self.idx].name if self.idx >= 0 else None
         for i, (ko, en, color) in enumerate(CAST):
-            cx = SLOT * i + SLOT // 2
+            cx = self.z(SLOT) * i + self.z(SLOT) // 2
             talking = ko == speaker
-            size = int(BODY * 1.15) if talking else BODY
+            size = self.z(BODY * 1.15 if talking else BODY)
             dy = -abs(math.sin(t * 9)) * 12 if talking else math.sin(t * 2 + i) * 3
-            top = int(self.height() - size - 8 + dy)
+            top = int(self.height() - size - self.z(8) + dy * self.s)
             rect = QRect(cx - size // 2, top, size, size)
             if en in self.pix:
                 p.drawPixmap(rect, self.pix[en])
@@ -100,34 +116,35 @@ class Team(QWidget):
                 p.setPen(QColor("#555"))
                 p.setBrush(QColor(color))
                 p.drawEllipse(rect)
-                p.setFont(QFont("Malgun Gothic", 11, QFont.Bold))
+                p.setFont(self.font(11, bold=True))
                 p.drawText(rect, Qt.AlignCenter, ko)
             if talking:
                 self.bubble(p, cx, top, self.steps[self.idx])
 
     def bubble(self, p, cx, head, step):
-        x = min(max(cx - BUBBLE_W // 2, 2), self.width() - BUBBLE_W - 2)
-        big = QFont("Malgun Gothic", 22 if step.kiai else 11, QFont.Bold if step.kiai else QFont.Normal)
-        small = QFont("Malgun Gothic", 8)
+        z, bw, pad = self.z, self.z(BUBBLE_W), self.z(10)
+        x = min(max(cx - bw // 2, 2), self.width() - bw - 2)
+        big = self.font(22, True) if step.kiai else self.font(11)
+        small = self.font(8)
         flags = Qt.AlignCenter | Qt.TextWordWrap
-        inner = QRect(0, 0, BUBBLE_W - 20, 1000)
+        inner = QRect(0, 0, bw - 2 * pad, 1000)
         p.setFont(big)
         h1 = p.boundingRect(inner, flags, step.text).height()
         p.setFont(small)
         h2 = p.boundingRect(inner, flags, step.action).height() if step.action else 0
-        h = min(h1 + h2 + 20, head - 14)
-        box = QRect(x, head - 12 - h, BUBBLE_W, h)
+        h = min(h1 + h2 + 2 * pad, head - z(14))
+        box = QRect(x, head - z(12) - h, bw, h)
         p.setPen(QColor("#333"))
         p.setBrush(QColor(255, 255, 255, 235))
-        p.drawRoundedRect(box, 14, 14)
-        p.drawPolygon([QPoint(cx - 8, box.bottom()), QPoint(cx + 8, box.bottom()), QPoint(cx, head - 2)])
+        p.drawRoundedRect(box, z(14), z(14))
+        p.drawPolygon([QPoint(cx - z(8), box.bottom()), QPoint(cx + z(8), box.bottom()), QPoint(cx, head - z(2))])
         p.setPen(QColor("#888") if step.inner else QColor("#222"))  # 속마음은 흐리게
         p.setFont(big)
-        p.drawText(QRect(x + 10, box.top() + 10, BUBBLE_W - 20, h1), flags, step.text)
+        p.drawText(QRect(x + pad, box.top() + pad, bw - 2 * pad, h1), flags, step.text)
         if step.action:
             p.setPen(QColor("#777"))
             p.setFont(small)
-            p.drawText(QRect(x + 10, box.top() + 10 + h1, BUBBLE_W - 20, h2), flags, step.action)
+            p.drawText(QRect(x + pad, box.top() + pad + h1, bw - 2 * pad, h2), flags, step.action)
 
     # ---- 마우스 ----
     def mousePressEvent(self, e):
@@ -144,18 +161,41 @@ class Team(QWidget):
     def contextMenuEvent(self, e):
         menu = QMenu(self)
         menu.addAction("처음부터 다시 재생", self.restart)
+        size = menu.addMenu("크기")
+        for label, s in SIZES.items():
+            act = size.addAction(label, lambda s=s: self.set_scale(s))
+            act.setCheckable(True)
+            act.setChecked(s == self.s)
         menu.addAction("종료", QApplication.quit)
         menu.exec(e.globalPos())
 
 
-def main(argv=None):
-    argv = list(sys.argv[1:] if argv is None else argv)
+def parse_args(argv):
+    """(--all 여부, 배율). 잘못된 인자면 None."""
+    argv, scale = list(argv), SCALE
+    if "--scale" in argv:
+        i = argv.index("--scale")
+        try:
+            scale = float(argv[i + 1])
+        except (IndexError, ValueError):
+            return None
+        if not 0.1 <= scale <= 3:
+            return None
+        del argv[i:i + 2]
     if argv not in ([], ["--all"]):
-        print("사용법: python tools/desktop_team.py [--all]")
+        return None
+    return bool(argv), scale
+
+
+def main(argv=None):
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+    if args is None:
+        print("사용법: python tools/desktop_team.py [--all] [--scale 0.1~3]")
         return 2
+    play_all, scale = args
     app = QApplication(sys.argv[:1])
-    steps = build(read_docs(), load_table()) if argv else []
-    w = Team(steps)
+    steps = build(read_docs(), load_table()) if play_all else []
+    w = Team(steps, scale)
     w.show()
     return app.exec()
 
